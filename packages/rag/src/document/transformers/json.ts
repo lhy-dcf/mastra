@@ -160,9 +160,12 @@ export class RecursiveJsonTransformer {
    * e.g., path ['a', 'b'], value 'c' becomes { a: { b: 'c' } }
    */
   private createChunk(value: any, path: string[]): Record<string, any> {
+    if (path.length === 0) {
+      return value;
+    }
     const chunk: Record<string, any> = {};
     RecursiveJsonTransformer.setNestedDict(chunk, path, value);
-    return chunk.root ? chunk.root : chunk;
+    return chunk;
   }
 
   /**
@@ -186,7 +189,7 @@ export class RecursiveJsonTransformer {
     depth: number,
     maxDepth: number,
   ): Record<string, any>[] {
-    const path = currentPath.length ? [...currentPath, key] : ['root', key];
+    const path = [...currentPath, key];
 
     // Try keeping array intact
     const chunk = this.createChunk(value, path);
@@ -248,7 +251,7 @@ export class RecursiveJsonTransformer {
     depth: number,
     maxDepth: number,
   ): Record<string, any>[] {
-    const path = fullPath.length ? fullPath : ['root'];
+    const path = fullPath;
 
     // Handle max depth
     if (depth > maxDepth) {

@@ -2504,6 +2504,29 @@ describe('MDocument', () => {
         });
       });
 
+      it('should keep a top-level key named root', async () => {
+        const rootJson = {
+          root: {
+            a: 'x'.repeat(30),
+            b: 'y'.repeat(30),
+          },
+        };
+
+        const doc = MDocument.fromJSON(JSON.stringify(rootJson), { meta: 'data' });
+        await doc.chunk({
+          strategy: 'json',
+          maxSize: 60,
+          minSize: 10,
+        });
+
+        const chunks = doc.getText().map(chunk => JSON.parse(chunk));
+        expect(chunks.length).toBeGreaterThan(1);
+        chunks.forEach(chunk => {
+          expect(chunk).toHaveProperty('root');
+        });
+        expect(chunks.flatMap(chunk => Object.keys(chunk.root))).toEqual(['a', 'b']);
+      });
+
       it('should handle arrays of objects', async () => {
         const arrayJson = [
           { id: 1, value: 'first' },
