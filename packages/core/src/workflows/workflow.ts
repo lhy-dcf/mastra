@@ -859,6 +859,113 @@ function toSerializedSingleStepEntry(step: StepWithRefMetadata): SerializedSingl
 }
 
 /**
+ * Rebuilds a {@link SerializedSingleStepEntry} from a live {@link SingleStepEntry}.
+ * Used as a fallback when `setStepFlow` is called without an explicit serialized graph.
+ */
+function serializeSingleStepEntry<TEngineType>(entry: SingleStepEntry<TEngineType>): SerializedSingleStepEntry {
+  switch (entry.type) {
+    case 'step':
+      return toSerializedSingleStepEntry(entry.step as StepWithRefMetadata);
+    case 'agent':
+      return {
+        type: 'agent',
+        id: entry.id,
+        agentId: entry.agentId,
+        description: entry.description,
+        ...serializeAgentStepFields(entry.options),
+      };
+    case 'tool':
+      return {
+        type: 'tool',
+        id: entry.id,
+        toolId: entry.toolId,
+        description: entry.description,
+        ...serializeToolStepFields(entry.options),
+      };
+    case 'classifier':
+      return {
+        type: 'classifier',
+        id: entry.id,
+        classifierId: entry.classifierId,
+        ...serializeClassifierStepFields(entry.options),
+      };
+    case 'mapping':
+      return {
+        type: 'mapping',
+        id: entry.id,
+        ...(entry.description !== undefined ? { description: entry.description } : {}),
+        ...(entry.metadata !== undefined ? { metadata: entry.metadata } : {}),
+        mapConfig: typeof entry.mapConfig === 'function' ? entry.mapConfig.toString() : JSON.stringify(entry.mapConfig),
+      };
+  }
+}
+
+/**
+ * Rebuilds a {@link SerializedStepFlowEntry} from a live {@link StepFlowEntry}.
+ */
+function serializeStepFlowEntry<TEngineType>(entry: StepFlowEntry<TEngineType>): SerializedStepFlowEntry {
+  switch (entry.type) {
+    case 'step':
+    case 'agent':
+    case 'tool':
+    case 'classifier':
+    case 'mapping':
+      return serializeSingleStepEntry(entry);
+    case 'sleep':
+      return {
+        type: 'sleep',
+        id: entry.id,
+        ...(entry.description !== undefined ? { description: entry.description } : {}),
+        ...(entry.metadata !== undefined ? { metadata: entry.metadata } : {}),
+        ...(entry.duration !== undefined ? { duration: entry.duration } : {}),
+        ...(entry.fn !== undefined ? { fn: entry.fn.toString() } : {}),
+      };
+    case 'sleepUntil':
+      return {
+        type: 'sleepUntil',
+        id: entry.id,
+        ...(entry.description !== undefined ? { description: entry.description } : {}),
+        ...(entry.metadata !== undefined ? { metadata: entry.metadata } : {}),
+        ...(entry.date !== undefined ? { date: entry.date } : {}),
+        ...(entry.fn !== undefined ? { fn: entry.fn.toString() } : {}),
+      };
+    case 'parallel':
+      return {
+        type: 'parallel',
+        ...toEntryOptionFields(entry),
+        steps: entry.steps.map(serializeSingleStepEntry),
+      };
+    case 'conditional':
+      return {
+        type: 'conditional',
+        ...toEntryOptionFields(entry),
+        steps: entry.steps.map(serializeSingleStepEntry),
+        serializedConditions: entry.serializedConditions,
+        ...(entry.predicates !== undefined ? { predicates: entry.predicates } : {}),
+      };
+    case 'loop':
+      return {
+        type: 'loop',
+        ...toEntryOptionFields(entry),
+        step: serializeSingleStepEntry(entry.step),
+        serializedCondition: entry.serializedCondition,
+        loopType: entry.loopType,
+        ...(entry.predicate !== undefined ? { predicate: entry.predicate } : {}),
+      };
+    case 'foreach':
+      return {
+        type: 'foreach',
+        ...toEntryOptionFields(entry),
+        step: serializeSingleStepEntry(entry.step),
+        opts:
+          typeof entry.opts.concurrency === 'function'
+            ? { fn: entry.opts.concurrency.toString() }
+            : { concurrency: entry.opts.concurrency },
+      };
+  }
+}
+
+/**
  * The identity/display fields of a control-flow entry as a spreadable object,
  * omitting absent fields so live and serialized graphs stay free of
  * `undefined`-valued keys (serialized graphs are persisted as JSON).
@@ -2375,23 +2482,26 @@ export class Workflow<
     this.executionEngine.__setLogger(logger);
   }
 
-  setStepFlow(stepFlow: StepFlowEntry<TEngineType>[]) {
-    this.stepFlow = stepFlow;
+  setStepFlow(
+    stepFlow: StepFlowEntry<TEngineType>[],
+    serializedStepFlow?: SerializedStepFlowEntry[],
+    steps?: Record<string, Step<any, any, any, any, any, any, TEngineType>>,
+  ) {
+    this.stepFlow = [...stepFlow];
+    this.serializedStepFlow = serializedStepFlow
+      ? [...serializedStepFlow]
+      : stepFlow.map(entry => serializeStepFlowEntry(entry));
+    if (steps) {
+      this.steps = { ...steps };
+    } else {
+      this.steps = {};
+      for (const entry of stepFlow) {
+        this.registerStepFlowEntry(entry);
+      }
+    }
   }
 
-  /**
-   * @internal Rehydration-only (workflows/dynamic). Appends a fully-built
-   * graph entry without laundering it through the live-`Step` builder
-   * overloads: rehydration already holds the declarative entry it parsed from
-   * storage, so wrapping it in a fake `Step` just so the builder can sniff it
-   * back into the same entry would lose data (options, ids) and lie to the
-   * type system. Mirrors the bookkeeping the public builder methods do:
-   * pushes the live + serialized entries and registers inner steps in
-   * `this.steps`.
-   */
-  __pushStepFlowEntry(live: StepFlowEntry<TEngineType>, serialized: SerializedStepFlowEntry): void {
-    this.stepFlow.push(live);
-    this.serializedStepFlow.push(serialized);
+  private registerStepFlowEntry(live: StepFlowEntry<TEngineType>): void {
     const register = (entry: SingleStepEntry<TEngineType>) => {
       switch (entry.type) {
         case 'step':
@@ -2444,6 +2554,22 @@ export class Workflow<
       default:
         break;
     }
+  }
+
+  /**
+   * @internal Rehydration-only (workflows/dynamic). Appends a fully-built
+   * graph entry without laundering it through the live-`Step` builder
+   * overloads: rehydration already holds the declarative entry it parsed from
+   * storage, so wrapping it in a fake `Step` just so the builder can sniff it
+   * back into the same entry would lose data (options, ids) and lie to the
+   * type system. Mirrors the bookkeeping the public builder methods do:
+   * pushes the live + serialized entries and registers inner steps in
+   * `this.steps`.
+   */
+  __pushStepFlowEntry(live: StepFlowEntry<TEngineType>, serialized: SerializedStepFlowEntry): void {
+    this.stepFlow.push(live);
+    this.serializedStepFlow.push(serialized);
+    this.registerStepFlowEntry(live);
   }
 
   /**

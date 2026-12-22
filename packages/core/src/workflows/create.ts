@@ -190,14 +190,20 @@ export function cloneWorkflow<
     TStartInput
   > = new Workflow({
     id: opts.id,
+    description: workflow.description,
+    metadata: workflow.metadata,
     inputSchema: workflow.inputSchema,
     outputSchema: workflow.outputSchema,
+    stateSchema: workflow.stateSchema,
+    requestContextSchema: workflow.requestContextSchema,
+    retryConfig: workflow.retryConfig,
     steps: workflow.stepDefs,
     mastra: workflow.mastra,
     options: workflow.options,
+    type: workflow.type,
   });
 
-  wf.setStepFlow(workflow.stepGraph);
+  wf.setStepFlow(workflow.stepGraph, workflow.serializedStepGraph, workflow.steps);
   wf.commit();
   return wf;
 }

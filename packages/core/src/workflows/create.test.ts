@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { z } from 'zod/v4';
 import { createWorkflow, createEventedWorkflow, cloneWorkflow } from './create';
+import { cloneWorkflow as cloneEventedWorkflow } from './evented/workflow';
 import { createStep, Workflow } from './workflow';
 
 /**
@@ -121,5 +122,157 @@ describe('cloneWorkflow', () => {
 
     expect(clone.id).not.toBe(original.id);
     expect(clone).not.toBe(original);
+  });
+
+  it('preserves serializedStepGraph, registered steps, and metadata for sequential workflows', () => {
+    const schema = z.object({ value: z.number() });
+    const step = (id: string) =>
+      createStep({
+        id,
+        inputSchema: schema,
+        outputSchema: schema,
+        execute: async ({ inputData }) => inputData,
+      });
+
+    const original = createWorkflow({
+      id: 'original',
+      description: 'Sequential workflow',
+      metadata: { owner: 'workflows' },
+      inputSchema: schema,
+      outputSchema: schema,
+    })
+      .then(step('first'))
+      .then(step('second'))
+      .commit();
+
+    const clone = cloneWorkflow(original, { id: 'copy' });
+
+    expect(clone.description).toBe('Sequential workflow');
+    expect(clone.metadata).toEqual({ owner: 'workflows' });
+    expect(clone.serializedStepGraph).toEqual(original.serializedStepGraph);
+    expect(clone.serializedStepGraph).toMatchObject([
+      { type: 'step', step: { id: 'first' } },
+      { type: 'step', step: { id: 'second' } },
+    ]);
+    expect(Object.keys(clone.steps)).toEqual(['first', 'second']);
+    expect(clone.stepGraph).not.toBe(original.stepGraph);
+    expect(clone.serializedStepGraph).not.toBe(original.serializedStepGraph);
+    expect(clone.steps).not.toBe(original.steps);
+  });
+
+  it('preserves nested workflow serializedStepGraph and steps across execution', async () => {
+    const schema = z.object({ value: z.number() });
+    const inc = createStep({
+      id: 'inc',
+      inputSchema: schema,
+      outputSchema: schema,
+      execute: async ({ inputData }) => ({ value: inputData.value + 1 }),
+    });
+    const twice = createStep({
+      id: 'twice',
+      inputSchema: schema,
+      outputSchema: schema,
+      execute: async ({ inputData }) => ({ value: inputData.value * 2 }),
+    });
+    const addTen = createStep({
+      id: 'third',
+      inputSchema: schema,
+      outputSchema: schema,
+      execute: async ({ inputData }) => ({ value: inputData.value + 10 }),
+    });
+
+    const child = createWorkflow({
+      id: 'child',
+      inputSchema: schema,
+      outputSchema: schema,
+    })
+      .then(inc)
+      .then(twice)
+      .commit();
+
+    const parent = createWorkflow({
+      id: 'parent',
+      inputSchema: schema,
+      outputSchema: schema,
+    })
+      .then(child)
+      .then(addTen)
+      .commit();
+
+    const clonedParent = cloneWorkflow(parent, { id: 'cloned-parent' });
+
+    expect(Object.keys(clonedParent.steps)).toEqual(['child', 'third']);
+    expect(clonedParent.serializedStepGraph).toMatchObject([
+      {
+        type: 'workflow',
+        id: 'child',
+        workflowId: 'child',
+        serializedStepFlow: [
+          { type: 'step', step: { id: 'inc' } },
+          { type: 'step', step: { id: 'twice' } },
+        ],
+      },
+      { type: 'step', step: { id: 'third' } },
+    ]);
+
+    const run = await clonedParent.createRun();
+    expect(run.serializedStepGraph).toEqual(clonedParent.serializedStepGraph);
+    const result = await run.start({ inputData: { value: 3 } });
+    expect(result.status).toBe('success');
+    if (result.status === 'success') {
+      expect(result.result).toEqual({ value: 18 });
+    }
+  });
+
+  it('rebuilds serializedStepGraph and steps when setStepFlow is called with one argument', () => {
+    const schema = z.object({ value: z.number() });
+    const first = createStep({
+      id: 'first',
+      inputSchema: schema,
+      outputSchema: schema,
+      execute: async ({ inputData }) => inputData,
+    });
+    const second = createStep({
+      id: 'second',
+      inputSchema: schema,
+      outputSchema: schema,
+      execute: async ({ inputData }) => inputData,
+    });
+
+    const original = createWorkflow({
+      id: 'original',
+      inputSchema: schema,
+      outputSchema: schema,
+    })
+      .then(first)
+      .then(second)
+      .commit();
+
+    const rebuilt = new Workflow({
+      id: 'rebuilt',
+      inputSchema: schema,
+      outputSchema: schema,
+    });
+    rebuilt.setStepFlow(original.stepGraph);
+    rebuilt.commit();
+
+    expect(Object.keys(rebuilt.steps)).toEqual(['first', 'second']);
+    expect(rebuilt.serializedStepGraph).toEqual(original.serializedStepGraph);
+  });
+
+  it('preserves serializedStepGraph and steps in evented cloneWorkflow', () => {
+    const original = createWorkflow({
+      id: 'evented-orig',
+      inputSchema: z.object({ v: z.number() }),
+      outputSchema: z.object({ v: z.number() }),
+    })
+      .then(noop)
+      .commit();
+
+    const clone = cloneEventedWorkflow(original as any, { id: 'evented-copy' });
+
+    expect(clone.id).toBe('evented-copy');
+    expect(clone.serializedStepGraph).toEqual(original.serializedStepGraph);
+    expect(Object.keys(clone.steps)).toEqual(['noop']);
   });
 });
