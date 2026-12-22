@@ -68,6 +68,18 @@ describe('thinking model capabilities', () => {
       ['off', 'low', 'medium', 'high', 'max'],
     ],
     [
+      'Claude Mythos 5 models without data keep xhigh',
+      'anthropic/claude-mythos-5-2',
+      undefined,
+      ['off', 'low', 'medium', 'high', 'xhigh', 'max'],
+    ],
+    [
+      'Claude Mythos Preview without data does not enable xhigh',
+      'anthropic/claude-mythos-preview',
+      undefined,
+      ['off', 'low', 'medium', 'high', 'max'],
+    ],
+    [
       'OpenAI offers the efforts the model publishes',
       'openai/gpt-5',
       effort('minimal', 'low', 'medium', 'high'),
@@ -159,6 +171,16 @@ describe('thinking model capabilities', () => {
 
   it.each([
     ['max on budget-era Claude', 'anthropic/claude-haiku-4-5', 'max', undefined, 'xhigh'],
+    ['xhigh on Claude Mythos 5', 'anthropic/claude-mythos-5', 'xhigh', undefined, 'xhigh'],
+    ['xhigh on Claude Mythos 5.1', 'anthropic/claude-mythos-5-1', 'xhigh', undefined, 'xhigh'],
+    ['xhigh on Claude Mythos 5.2', 'anthropic/claude-mythos-5-2', 'xhigh', undefined, 'xhigh'],
+    [
+      'xhigh on Claude Mythos Preview falls back to high',
+      'anthropic/claude-mythos-preview',
+      'xhigh',
+      undefined,
+      'high',
+    ],
     [
       'xhigh on a model topping out at high',
       'anthropic/claude-sonnet-4-6',
